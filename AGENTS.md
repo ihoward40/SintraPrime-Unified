@@ -93,6 +93,8 @@ When the user requests a durable behavior change, record it here or in the relev
 
 - The nested `apps/sintraprime` app retains Node >=20 support. Keep its PAC chain on the reviewed vendored CommonJS `get-uri@6.0.5` patch with `basic-ftp@6.2.6` scoped beneath `pac-proxy-agent > get-uri`; do not replace it with ESM-only get-uri without validating the minimum supported Node runtime. `node --test pac-compat.test.cjs file-uri-compat.test.cjs vendor-integrity.test.cjs` and the SintraPrime PAC compatibility workflow guard the consumer boundary and installed FTP version.
 
+- The SintraPrime PAC compatibility workflow builds the nested Dockerfile without cache for both builder and production, checks the installed builder PAC versions, and checks the production dev-dependency omission and lockfile versions. Docker installs use the committed lockfile and vendored archive in both stages.
+
 ## Security Regression CI Contract
 
 - The `ci.yml` workflow applies a workflow-wide `GITHUB_TOKEN` ceiling of `contents: read` to every job, including same-repository pull requests. Any broader job-level override requires a separately reviewed, specifically authorized action/API need; do not expose repository/app secrets or privileged credentials to candidate-controlled code.

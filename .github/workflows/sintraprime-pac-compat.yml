@@ -2,7 +2,7 @@ name: SintraPrime PAC compatibility
 
 on:
   push:
-    branches: ['fix/**']
+    branches: [main, 'fix/**']
     paths:
       - 'apps/sintraprime/**'
       - '.github/workflows/sintraprime-pac-compat.yml'
@@ -39,3 +39,17 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --test pac-compat.test.cjs file-uri-compat.test.cjs vendor-integrity.test.cjs
       - run: git diff --exit-code -- package.json package-lock.json
+
+  docker-packaging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build builder without cache and verify installed dependencies
+        run: |
+          docker build --no-cache --target builder -t sintraprime-packaging-builder -f apps/sintraprime/Dockerfile apps/sintraprime
+          docker run --rm sintraprime-packaging-builder node -e "const assert = require('node:assert/strict'); const fs = require('node:fs'); assert.equal(JSON.parse(fs.readFileSync('node_modules/pac-proxy-agent/node_modules/get-uri/package.json')).version, '6.0.5-sintraprime.1'); assert.equal(JSON.parse(fs.readFileSync('node_modules/basic-ftp/package.json')).version, '6.2.6');"
+      - name: Build production without cache and verify dependency scope
+        run: |
+          docker build --no-cache -t sintraprime-packaging-production -f apps/sintraprime/Dockerfile apps/sintraprime
+          docker run --rm sintraprime-packaging-production node -e "const assert = require('node:assert/strict'); const fs = require('node:fs'); const p = JSON.parse(fs.readFileSync('package-lock.json')).packages; assert.equal(p['node_modules/pac-proxy-agent/node_modules/get-uri'].version, '6.0.5-sintraprime.1'); assert.equal(p['node_modules/basic-ftp'].version, '6.2.6'); assert.equal(fs.existsSync('node_modules/pac-proxy-agent'), false); assert.equal(fs.existsSync('node_modules/basic-ftp'), false);"

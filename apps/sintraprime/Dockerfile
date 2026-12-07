@@ -7,7 +7,8 @@ WORKDIR /build
 
 # Copy package files
 COPY package*.json ./
-RUN npm ci --legacy-peer-deps 2>/dev/null || npm install --legacy-peer-deps
+COPY vendor/get-uri-6.0.5-sintraprime.1.tgz ./vendor/
+RUN PUPPETEER_SKIP_DOWNLOAD=true npm ci --legacy-peer-deps
 
 # Copy source files
 COPY tsconfig.json ./
@@ -26,7 +27,8 @@ WORKDIR /app
 
 # Copy built files
 COPY package*.json ./
-RUN npm ci --only=production --legacy-peer-deps 2>/dev/null || npm install --only=production --legacy-peer-deps
+COPY vendor/get-uri-6.0.5-sintraprime.1.tgz ./vendor/
+RUN npm ci --omit=dev --legacy-peer-deps
 
 COPY --from=builder /build/dist ./dist
 COPY airlock_server/ ./airlock_server/

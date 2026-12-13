@@ -10,6 +10,14 @@ import { evaluateGuards } from "../guards/evaluateGuards.js";
 const hash = (v: string) => crypto.createHash("sha256").update(v).digest("hex");
 const isJsonObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+const PAGE_UUID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+function normalizePageId(value: unknown) {
+  return typeof value === "string" && PAGE_UUID.test(value) ? value.replaceAll("-", "").toLowerCase() : null;
+}
+function confirmsNotionPage(value: unknown, targetPath: string) {
+  const expected = normalizePageId(targetPath.slice("/v1/pages/".length));
+  return expected !== null && isJsonObject(value) && value.object === "page" && normalizePageId(value.id) === expected;
+}
 function canonical(v: unknown): unknown {
   if (v === null || typeof v === "string" || typeof v === "boolean") return v;
   if (typeof v === "number" && Number.isFinite(v)) return v;
@@ -74,14 +82,14 @@ function recordFile(key: string) { return path.join("runs", "notion-idempotency"
 function rejectUnboundLegacyRecord(key: string) {
   if (fs.existsSync(path.join("runs", "idempotency", key + ".json"))) throw new Error("Legacy Notion write outcome requires reconciliation");
 }
-function successfulRecord(file: string, digest: string) {
+function successfulRecord(file: string, digest: string, targetPath: string) {
   let record: unknown;
   try { record = JSON.parse(fs.readFileSync(file, "utf8")); }
   catch { throw new Error("Notion write outcome requires reconciliation"); }
   if (!isJsonObject(record)) throw new Error("Notion write outcome requires reconciliation");
   if (record.digest !== digest) throw new Error("Idempotency key request mismatch");
   const status = record.http_status;
-  if (record.status !== "success" || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status >= 300 || !isJsonObject(record.redacted)) throw new Error("Notion write outcome requires reconciliation");
+  if (record.status !== "success" || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status >= 300 || !confirmsNotionPage(record.redacted, targetPath)) throw new Error("Notion write outcome requires reconciliation");
   return { http_status: status, redacted: redactNotion(record.redacted) };
 }
 // Read-only replay verification for CLI shortcuts; never trusts the legacy generic ledger.
@@ -92,7 +100,7 @@ export function getSuccessfulNotionReplay(execution_id: string, step: unknown) {
     rejectUnboundLegacyRecord(request.key);
     return null;
   }
-  return successfulRecord(file, request.digest);
+  return successfulRecord(file, request.digest, request.path);
 }
 
 export async function notionLivePatchWithIdempotency(dest: string, body: unknown, key: string, approval?: NotionWriteApproval, execution_id = "", step_id = "") {
@@ -110,7 +118,7 @@ export async function notionLivePatchWithIdempotency(dest: string, body: unknown
     finally { fs.closeSync(fd); }
   } catch (error: any) {
     if (error?.code !== "EEXIST") throw new Error("Notion reservation failed");
-    return successfulRecord(file, request.digest);
+    return successfulRecord(file, request.digest, request.path);
   }
   // Reservation precedes dispatch. Failure or process interruption remains pending and
   // requires explicit reconciliation. Notion provides no remote idempotency guarantee.
@@ -124,7 +132,7 @@ export async function notionLivePatchWithIdempotency(dest: string, body: unknown
     const text = await res.text();
     let value: unknown;
     try { value = JSON.parse(text); } catch { value = null; }
-    if (res.status >= 200 && res.status < 300 && !isJsonObject(value)) {
+    if (res.status >= 200 && res.status < 300 && !confirmsNotionPage(value, request.path)) {
       throw new Error("Invalid Notion write confirmation");
     }
     result = { http_status: res.status, redacted: redactNotion(value, config.token) };

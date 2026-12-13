@@ -11,13 +11,17 @@ const { authorizeApprovedNotionWrites, getSuccessfulNotionReplay, notionLivePatc
 const { executePlan } = require('../../src/executor/executePlan.ts');
 const { checkPolicyWithMeta } = require('../../src/policy/checkPolicy.ts');
 const { computePlanHash } = require('../../src/utils/planHash.ts');
+const PAGE_ID = '8a567890-b1cd-4a34-a123-1234b5678901';
+const OTHER_PAGE_ID = '7a567890-b1cd-4a34-a123-1234b5678901';
+const pageConfirmation = (id = PAGE_ID, extra = {}) =>
+  new Response(JSON.stringify({ object: 'page', id, ...extra }), { status: 200 });
 let savedEnv, savedFetch, savedCwd, tmp, calls;
 beforeEach(() => {
   savedEnv = { ...process.env }; savedFetch = globalThis.fetch; savedCwd = process.cwd();
   for (const key of Object.keys(process.env)) delete process.env[key];
   Object.assign(process.env, { NOTION_TOKEN: 'private-test-token', AUTONOMY_MODE: 'OFF' });
   tmp = fs.mkdtempSync(path.join(tempBase, 'notion-adapter-')); process.chdir(tmp); calls = [];
-  globalThis.fetch = async (url, options) => { calls.push({ url, options }); return new Response('{"ok":true}', { status: 200 }); };
+  globalThis.fetch = async (url, options) => { calls.push({ url, options }); return pageConfirmation(); };
 });
 afterEach(() => {
   process.chdir(savedCwd); globalThis.fetch = savedFetch;
@@ -30,7 +34,7 @@ function plan(key = 'key') {
   return { kind: 'ExecutionPlan', execution_id: 'execution', threadId: 'thread', dry_run: false, goal: 'Update page',
     agent_versions: { planner: 'test', validator: 'test' }, required_secrets: [],
     steps: [{ step_id: 'write', action: 'notion.live.write', adapter: 'NotionAdapter', method: 'PATCH', read_only: false,
-      approval_scoped: true, approved_at: '2000-01-01', url: 'https://api.notion.com/v1/pages/abc', notion_path: '/v1/pages/abc',
+      approval_scoped: true, approved_at: '2000-01-01', url: 'https://api.notion.com/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901', notion_path: '/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901',
       properties: { Status: { rich_text: [{ text: { content: 'new' } }] } }, prestate, prestate_fingerprint: computePlanHash(prestate),
       guards: [{ path: 'properties.Status', op: '==', value: 'old' }], expects: { http_status: [200] }, idempotency_key: key }]
   };
@@ -45,23 +49,23 @@ const patch = (p, cap = approved(p)) => notionLivePatchWithIdempotency(p.steps[0
 
 test('read is bounded, uses established headers, and redacts configured secrets anywhere', async () => {
   globalThis.fetch = async (url, options) => { calls.push({ url, options }); return new Response(JSON.stringify({ code: 'object_not_found', message: 'private-test-token', 'private-test-token': 'value', authorization: 'different-secret' }), { status: 404 }); };
-  const result = await notionLiveGet('/v1/pages/abc');
+  const result = await notionLiveGet('/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901');
   assert.equal(result.http_status, 404); assert.equal(result.redacted.code, 'object_not_found');
   assert.equal(JSON.stringify(result).includes('private-test-token'), false); assert.equal(JSON.stringify(result).includes('different-secret'), false);
-  const { url, options } = calls[0]; assert.equal(url, 'https://api.notion.com/v1/pages/abc');
+  const { url, options } = calls[0]; assert.equal(url, 'https://api.notion.com/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901');
   assert.equal(options.method, 'GET'); assert.equal(options.redirect, 'error'); assert.ok(options.signal instanceof AbortSignal);
   assert.equal(options.headers.Authorization, 'Bearer private-test-token'); assert.equal(options.headers['Notion-Version'], '2022-06-28');
   assert.equal((await notionLiveWhoAmI()).ok, false);
 });
 
 test('missing token, unsafe origin/path, and transport errors fail closed without token disclosure', async () => {
-  for (const p of ['https://evil.test/v1/pages/abc', '/v1/pages/../users/me', '/v1/pages/%2e%2e', '/v1/pages/abc?x=1', '/v1/pages/abc#x', '/v1/pages/abc/']) await assert.rejects(notionLiveGet(p));
-  process.env.NOTION_API_BASE = 'https://evil.test'; await assert.rejects(notionLiveGet('/v1/pages/abc')); delete process.env.NOTION_API_BASE;
-  delete process.env.NOTION_TOKEN; await assert.rejects(notionLiveGet('/v1/pages/abc')); assert.equal(calls.length, 0);
+  for (const p of ['https://evil.test/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901', '/v1/pages/../users/me', '/v1/pages/%2e%2e', '/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901?x=1', '/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901#x', '/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901/']) await assert.rejects(notionLiveGet(p));
+  process.env.NOTION_API_BASE = 'https://evil.test'; await assert.rejects(notionLiveGet('/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901')); delete process.env.NOTION_API_BASE;
+  delete process.env.NOTION_TOKEN; await assert.rejects(notionLiveGet('/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901')); assert.equal(calls.length, 0);
   process.env.NOTION_TOKEN = 'private-test-token'; globalThis.fetch = async () => { throw new Error('private-test-token'); };
-  await assert.rejects(notionLiveGet('/v1/pages/abc'), e => e.message === 'Notion read request failed');
+  await assert.rejects(notionLiveGet('/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901'), e => e.message === 'Notion read request failed');
   globalThis.fetch = async () => ({ text: async () => { throw new Error('private-test-token'); } });
-  await assert.rejects(notionLiveGet('/v1/pages/abc'), e => !e.message.includes('private-test-token'));
+  await assert.rejects(notionLiveGet('/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901'), e => !e.message.includes('private-test-token'));
 });
 
 test('real policy requires approval; denied policy and forged serialized contexts cannot write', async () => {
@@ -122,7 +126,7 @@ test('atomic reservation prevents concurrent duplicate dispatch', async () => {
   globalThis.fetch = async () => { calls.push('pending'); return new Promise(resolve => { release = resolve; }); };
   const first = patch(p, cap);
   await assert.rejects(patch(p, cap), /reconciliation/); assert.equal(calls.length, 1);
-  release(new Response('{}', { status: 200 })); await first;
+  release(pageConfirmation()); await first;
   assert.equal((await patch(p, cap)).http_status, 200); assert.equal(calls.length, 1);
 });
 
@@ -136,7 +140,7 @@ test('malformed records and path traversal keys fail closed', async () => {
 
 test('invalid adapter/method/flags, destination, properties, prestate, and guards cannot gain authority', async () => {
   const mutations = [s => s.adapter = 'WebhookAdapter', s => s.method = 'GET', s => s.read_only = true, s => s.approval_scoped = false,
-    s => s.url = 'https://evil.test/v1/pages/abc', s => s.url = 'https://api.notion.com:443/v1/pages/abc', s => s.url += '?x=1',
+    s => s.url = 'https://evil.test/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901', s => s.url = 'https://api.notion.com:443/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901', s => s.url += '?x=1',
     s => s.notion_path = '/v1/pages/other', s => s.notion_path_prestate = '/v1/pages/other', s => s.properties = null,
     s => s.properties = [], s => s.prestate = null, s => s.prestate_fingerprint = 'forged', s => s.guards[0].value = 'different'];
   for (const mutate of mutations) { const p = plan(); mutate(p.steps[0]); assert.throws(() => authorizeApprovedNotionWrites(p, { allowed: true }, p.execution_id)); }
@@ -153,7 +157,7 @@ test('executor preserves dry-run, live read and mock Notion routes', async () =>
 
 test('executor evidence redacts configured token in properties and API bodies', async () => {
   const p = plan(); p.steps[0].properties = { text: 'private-test-token' };
-  globalThis.fetch = async () => new Response('{"message":"private-test-token"}', { status: 200 });
+  globalThis.fetch = async () => pageConfirmation(PAGE_ID, { message: 'private-test-token' });
   const log = await runApproved(p); assert.equal(log.status, 'success'); assert.equal(JSON.stringify(log).includes('private-test-token'), false);
   const evidence = fs.readFileSync('runs/notion-live-write/execution.write.json', 'utf8'); assert.equal(evidence.includes('private-test-token'), false);
 });
@@ -196,9 +200,62 @@ test('replay requires a saved write confirmation object', async () => {
   assert.equal(calls.length, 1);
 });
 
+test('page update receipts must identify the page targeted by the write', async () => {
+  for (const [i, reply] of [
+    {},
+    { object: 'page' },
+    { object: 'page', id: OTHER_PAGE_ID },
+    { object: 'database', id: PAGE_ID },
+  ].entries()) {
+    const p = plan('incomplete-page-reply-' + i);
+    const before = calls.length;
+    globalThis.fetch = async (url, options) => {
+      calls.push({ url, options });
+      return new Response(JSON.stringify(reply), { status: 200 });
+    };
+    await assert.rejects(patch(p), /reconciliation/);
+    const dir = 'runs/notion-idempotency';
+    const records = fs.readdirSync(dir).map(file => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')));
+    assert.equal(records.length, i + 1);
+    assert.ok(records.every(record => record.status === 'pending'));
+    assert.throws(() => getSuccessfulNotionReplay(p.execution_id, p.steps[0]), /reconciliation/);
+    await assert.rejects(patch(p), /reconciliation/);
+    assert.equal(calls.length, before + 1);
+  }
+});
+
+test('saved confirmations without the matching page cannot replay', async () => {
+  const p = plan();
+  await patch(p);
+  const dir = 'runs/notion-idempotency';
+  const file = path.join(dir, fs.readdirSync(dir)[0]);
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const redacted of [{ object: 'page' }, { object: 'page', id: OTHER_PAGE_ID }]) {
+    fs.writeFileSync(file, JSON.stringify({ ...record, redacted }));
+    assert.throws(() => getSuccessfulNotionReplay(p.execution_id, p.steps[0]), /reconciliation/);
+    await assert.rejects(patch(p), /reconciliation/);
+  }
+  assert.equal(calls.length, 1);
+});
+
+test('a matching page UUID replays across response case and hyphen formatting', async () => {
+  const p = plan();
+  const compact = PAGE_ID.replaceAll('-', '');
+  p.steps[0].notion_path = '/v1/pages/' + compact;
+  p.steps[0].url = 'https://api.notion.com' + p.steps[0].notion_path;
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return pageConfirmation(PAGE_ID.toUpperCase());
+  };
+  assert.equal((await patch(p)).http_status, 200);
+  assert.equal(getSuccessfulNotionReplay(p.execution_id, p.steps[0]).http_status, 200);
+  assert.equal((await patch(p)).http_status, 200);
+  assert.equal(calls.length, 1);
+});
+
 test('successful reads reject malformed and non-object payloads without disclosing tokens', async () => {
   for (const body of ['{', 'null', '[]', '42', '"private-test-token"']) {
     globalThis.fetch = async () => new Response(body, { status: 200 });
-    await assert.rejects(notionLiveGet('/v1/pages/abc'), e => !e.message.includes('private-test-token'));
+    await assert.rejects(notionLiveGet('/v1/pages/8a567890-b1cd-4a34-a123-1234b5678901'), e => !e.message.includes('private-test-token'));
   }
 });

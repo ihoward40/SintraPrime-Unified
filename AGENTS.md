@@ -92,6 +92,17 @@ When the user requests a durable behavior change, record it here or in the relev
 
 - The nested `apps/sintraprime` app retains Node >=20 support. Keep its PAC chain on CommonJS-compatible `get-uri@6.0.5` with `basic-ftp@6.2.6` scoped beneath `pac-proxy-agent > get-uri`; do not replace it with ESM-only get-uri without validating the minimum supported Node runtime. `node --test pac-compat.test.cjs` and the SintraPrime PAC compatibility workflow guard the consumer boundary and installed FTP version.
 
+## SintraPrime App Tests
+
+- `apps/sintraprime` owns unit tests in `tests/unit` and integration tests in `tests/integration`. `npm test` runs the unit suite; `npm run test:integration` runs the integration suite. Runners discover `.test.js`, `.test.mjs`, and `.test.cjs` JavaScript wrappers, reject missing or empty suites, and propagate test failures. Load TypeScript modules from wrappers with `createRequire` and the preloaded `tsx/cjs` hook so Node 20.0 does not depend on the later ESM registration API. These checks cover selected monitoring behavior and do not certify the full app.
+
+## SintraPrime Runtime Contracts
+
+- `apps/sintraprime` must pass `npm run typecheck` and `npm run build`. The scoped runtime-contract CI runs those commands plus explicit confidence, Notion and monitoring JS-wrapper tests on Node 20.0 and 24; all transport tests use fake fetch, never live Notion writes.
+- Confidence is fail-closed until explicit valid operator policy and state exist. The example at `apps/sintraprime/config/confidence-policy.example.json` is deny-only and is not loaded automatically. Do not grant a positive baseline, auto-clear penalties or synthesize success evidence to make a check pass; see the confidence child contract.
+- Notion writes retain the existing validated runtime approval path. Raw plan flags cannot create authority; unbound legacy, pending, failed and uncertain replay records require reconciliation. This does not add a separate human PR-review requirement; follow the configured repository policy.
+- Legacy monitoring `classify`, `alert` and `report` use the function-based monitoring APIs. The CLI only prints classification, Markdown or a recent-input report; it does not send Slack messages or write a ledger.
+
 ## Security Regression CI Contract
 
 - The `ci.yml` workflow applies a workflow-wide `GITHUB_TOKEN` ceiling of `contents: read` to every job, including same-repository pull requests. Any broader job-level override requires a separately reviewed, specifically authorized action/API need; do not expose repository/app secrets or privileged credentials to candidate-controlled code.
@@ -105,6 +116,8 @@ When the user requests a durable behavior change, record it here or in the relev
 
 | Path | Scope | Controls |
 |---|---|---|
+| `apps/sintraprime/src/adapters/AGENTS.md` | Live Notion reads, approved writes and request-bound replay | Transport origin, redaction, opaque authority and reservation contracts |
+| `apps/sintraprime/src/confidence/AGENTS.md` | Confidence policy, immutable penalties and decay evidence | Fail-closed state, concurrency, precision and explicit operator authority |
 | `ws8_cmrd/AGENTS.md` | WS8-CMRD-001 standalone scenario arithmetic and replay | Phase 1 contract, manifest, export and authority boundary |
 | `portal/AGENTS.md` | Client portal (FastAPI) | Auth, models, routes, services, middleware, SSO, WebSocket, DB schema, portal-level tests |
 | `portal/routers/AGENTS.md` | API route handlers | Router modules and their tests; delegates business logic to `services/` |

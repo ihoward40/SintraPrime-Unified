@@ -8,6 +8,8 @@ import { computePlanHash } from "../utils/planHash.js";
 import { evaluateGuards } from "../guards/evaluateGuards.js";
 
 const hash = (v: string) => crypto.createHash("sha256").update(v).digest("hex");
+const isJsonObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
 function canonical(v: unknown): unknown {
   if (v === null || typeof v === "string" || typeof v === "boolean") return v;
   if (typeof v === "number" && Number.isFinite(v)) return v;
@@ -73,12 +75,14 @@ function rejectUnboundLegacyRecord(key: string) {
   if (fs.existsSync(path.join("runs", "idempotency", key + ".json"))) throw new Error("Legacy Notion write outcome requires reconciliation");
 }
 function successfulRecord(file: string, digest: string) {
-  let record: any;
+  let record: unknown;
   try { record = JSON.parse(fs.readFileSync(file, "utf8")); }
   catch { throw new Error("Notion write outcome requires reconciliation"); }
+  if (!isJsonObject(record)) throw new Error("Notion write outcome requires reconciliation");
   if (record.digest !== digest) throw new Error("Idempotency key request mismatch");
-  if (record.status !== "success" || !Number.isInteger(record.http_status) || record.http_status < 200 || record.http_status >= 300 || !("redacted" in record)) throw new Error("Notion write outcome requires reconciliation");
-  return { http_status: record.http_status as number, redacted: redactNotion(record.redacted) };
+  const status = record.http_status;
+  if (record.status !== "success" || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status >= 300 || !isJsonObject(record.redacted)) throw new Error("Notion write outcome requires reconciliation");
+  return { http_status: status, redacted: redactNotion(record.redacted) };
 }
 // Read-only replay verification for CLI shortcuts; never trusts the legacy generic ledger.
 export function getSuccessfulNotionReplay(execution_id: string, step: unknown) {
@@ -120,6 +124,9 @@ export async function notionLivePatchWithIdempotency(dest: string, body: unknown
     const text = await res.text();
     let value: unknown;
     try { value = JSON.parse(text); } catch { value = null; }
+    if (res.status >= 200 && res.status < 300 && !isJsonObject(value)) {
+      throw new Error("Invalid Notion write confirmation");
+    }
     result = { http_status: res.status, redacted: redactNotion(value, config.token) };
   } catch { throw new Error("Notion write outcome requires reconciliation"); }
   if (result.http_status >= 200 && result.http_status < 300) {

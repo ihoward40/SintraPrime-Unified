@@ -166,6 +166,36 @@ test('unbound legacy success requires reconciliation without replay or dispatch'
   const log = await runApproved(p); assert.equal(log.status, 'failed');
   assert.match(log.steps[0].error, /Legacy.*reconciliation/); assert.equal(calls.length, 0);
 });
+test('unreadable write confirmations stay pending without resending', async () => {
+  const replies = ['{', 'null', '[]', '42', '"private-test-token"'];
+  for (const [i, body] of replies.entries()) {
+    const p = plan('unreadable-reply-' + i);
+    const before = calls.length;
+    globalThis.fetch = async (url, options) => { calls.push({ url, options }); return new Response(body, { status: 200 }); };
+    await assert.rejects(patch(p), { message: 'Notion write outcome requires reconciliation' });
+    const records = fs.readdirSync('runs/notion-idempotency').map(file =>
+      JSON.parse(fs.readFileSync(path.join('runs/notion-idempotency', file), 'utf8')));
+    assert.equal(records.length, i + 1);
+    assert.ok(records.every(record => record.status === 'pending'));
+    assert.throws(() => getSuccessfulNotionReplay(p.execution_id, p.steps[0]), /reconciliation/);
+    await assert.rejects(patch(p), /reconciliation/);
+    assert.equal(calls.length, before + 1);
+  }
+});
+
+test('replay requires a saved write confirmation object', async () => {
+  const p = plan();
+  assert.equal((await patch(p)).http_status, 200);
+  const directory = 'runs/notion-idempotency';
+  const [name] = fs.readdirSync(directory);
+  const file = path.join(directory, name);
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...record, redacted: null }));
+  assert.throws(() => getSuccessfulNotionReplay(p.execution_id, p.steps[0]), /reconciliation/);
+  await assert.rejects(patch(p), /reconciliation/);
+  assert.equal(calls.length, 1);
+});
+
 test('successful reads reject malformed and non-object payloads without disclosing tokens', async () => {
   for (const body of ['{', 'null', '[]', '42', '"private-test-token"']) {
     globalThis.fetch = async () => new Response(body, { status: 200 });
